@@ -10,4 +10,13 @@ android {
         versionCode 1
         versionName "1.0"
     }
+    signingConfigs {
+        debug {
+            storeFile file("kunci.p12")
+            storeType "pkcs12"
+            storePassword System.getenv("SANDI")
+            keyAlias "hyperping"
+            keyPassword System.getenv("SANDI")
+        }
+    }
 }
