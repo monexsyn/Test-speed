@@ -3,6 +3,8 @@ package com.contoh.speedtest;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.*;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.MotionEvent;
@@ -36,8 +38,25 @@ public class MainActivity extends Activity {
         setContentView(f);
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean fokus) {
+        super.onWindowFocusChanged(fokus);
+        layar.jaringan = jenisJaringan();
+        layar.invalidate();
+    }
+
+    private String jenisJaringan() {
+        ConnectivityManager m = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        NetworkCapabilities n = m.getNetworkCapabilities(m.getActiveNetwork());
+        if (n == null) return "OFFLINE";
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "WI-FI";
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "SELULER";
+        return "LAINNYA";
+    }
+
     private void tes() {
         try {
+            layar.jaringan = jenisJaringan();
             atur("MENCARI SERVER");
             String kode = "?";
             HttpURLConnection t = buka("cdn-cgi/trace");
@@ -50,13 +69,18 @@ public class MainActivity extends Activity {
             layar.server = "CLOUDFLARE • " + kota(kode);
 
             atur("PING");
-            long terbaik = Long.MAX_VALUE;
-            for (int i = 0; i < 5; i++) {
+            habiskan(buka("__down?bytes=0"));
+            long terbaik = Long.MAX_VALUE, lama = -1, selisih = 0;
+            for (int i = 0; i < 10; i++) {
                 long mulai = SystemClock.elapsedRealtime();
                 habiskan(buka("__down?bytes=0"));
-                terbaik = Math.min(terbaik, SystemClock.elapsedRealtime() - mulai);
+                long ms = SystemClock.elapsedRealtime() - mulai;
+                terbaik = Math.min(terbaik, ms);
+                if (lama >= 0) selisih += Math.abs(ms - lama);
+                lama = ms;
             }
             layar.ping = String.valueOf(terbaik);
+            layar.jitter = String.valueOf(Math.round(selisih / 9.0));
             atur("DOWNLOAD");
             double d = ukur(false);
             layar.down = format(d);
@@ -68,13 +92,14 @@ public class MainActivity extends Activity {
                     : d >= 2 ? "CUKUP UNTUK BROWSING" : "KONEKSI LAMBAT";
 
             String jam = new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new Date());
-            String semua = jam + "  ↓" + layar.down + "  ↑" + layar.up + "  " + layar.ping + "ms\n"
-                    + layar.riwayat;
+            String semua = jam + " ↓" + layar.down + " ↑" + layar.up + " " + layar.ping + "ms "
+                    + layar.jaringan + "\n" + layar.riwayat;
             String[] baris = semua.split("\n");
             layar.riwayat = String.join("\n", Arrays.copyOf(baris, Math.min(3, baris.length)));
             getPreferences(MODE_PRIVATE).edit().putString("riwayat", layar.riwayat).apply();
         } catch (Exception e) {
             atur("GAGAL, CEK KONEKSI");
+            layar.nilaiKoneksi = "TES GAGAL";
         }
         layar.jalan = false;
         layar.postInvalidate();
@@ -102,6 +127,7 @@ public class MainActivity extends Activity {
         AtomicLong total = new AtomicLong();
         long mulai = SystemClock.elapsedRealtime();
         long batas = mulai + DURASI;
+        long awal = layar.terpakai;
         Thread[] pekerja = new Thread[4];
         for (int i = 0; i < pekerja.length; i++) {
             pekerja[i] = new Thread(() -> {
@@ -134,10 +160,12 @@ public class MainActivity extends Activity {
         while (SystemClock.elapsedRealtime() < batas) {
             Thread.sleep(200);
             layar.target = mbps(total.get(), mulai);
+            layar.terpakai = awal + total.get();
             (upload ? layar.grafikUp : layar.grafikDown).add((float) layar.target);
             layar.postInvalidate();
         }
         for (Thread t : pekerja) t.join();
+        layar.terpakai = awal + total.get();
         if (total.get() == 0) throw new IOException("tidak ada data");
         layar.target = mbps(total.get(), mulai);
         return layar.target;
@@ -173,8 +201,9 @@ public class MainActivity extends Activity {
 
     class Layar extends View {
         volatile double target;
-        volatile String status = "SIAP", ping = "--", down = "--", up = "--";
-        volatile String server = "CLOUDFLARE", nilaiKoneksi = "BELUM DITES", riwayat = "";
+        volatile long terpakai;
+        volatile String status = "SIAP", ping = "--", jitter = "--", down = "--", up = "--";
+        volatile String server = "CLOUDFLARE", jaringan = "", nilaiKoneksi = "BELUM DITES", riwayat = "";
         volatile boolean jalan;
         final List<Float> grafikDown = new CopyOnWriteArrayList<>();
         final List<Float> grafikUp = new CopyOnWriteArrayList<>();
@@ -187,9 +216,9 @@ public class MainActivity extends Activity {
 
         @Override
         protected void onDraw(Canvas c) {
-            skala = Math.min(getWidth() / 340f, getHeight() / 700f);
+            skala = Math.min(getWidth() / 340f, getHeight() / 750f);
             geserX = (getWidth() - 340 * skala) / 2;
-            geserY = (getHeight() - 700 * skala) / 2;
+            geserY = (getHeight() - 750 * skala) / 2;
             c.translate(geserX, geserY);
             c.scale(skala, skala);
             tampil += (target - tampil) * 0.12;
@@ -197,7 +226,9 @@ public class MainActivity extends Activity {
             bentuk(c, KUNING, true, 20, 12, 320, 12, 320, 42, 308, 54, 20, 54);
             teks(c, "HYPERPING", 170, 42, 25, HITAM);
             teks(c, "SERVER: " + server, 170, 70, 11, CYAN);
-            c.translate(0, 18);
+            bentuk(c, HIJAU, false, 112, 78, 228, 78, 228, 98, 112, 98);
+            teks(c, "● " + jaringan, 170, 92, 11, HIJAU);
+            c.translate(0, 40);
 
             float posisi = 8;
             for (int i = 0; i < 8; i++) {
@@ -231,17 +262,21 @@ public class MainActivity extends Activity {
             teks(c, format(tampil), 170, 245, 30, Color.WHITE);
             teks(c, "MBPS", 170, 261, 11, KUNING);
 
-            String[] nama = {"PING ms", "↓ DOWN", "↑ UP"};
-            String[] nilai = {ping, down, up};
-            int[] warna = {KUNING, CYAN, PINK};
-            for (int i = 0; i < 3; i++) {
-                float x = 14 + i * 107;
-                float[] t = {x, 270, x + 98, 270, x + 98, 318, x + 90, 326, x, 326};
+            String[] nama = {"PING ms", "JITTER ms", "↓ DOWN", "↑ UP"};
+            String[] nilai = {ping, jitter, down, up};
+            int[] warna = {KUNING, HIJAU, CYAN, PINK};
+            for (int i = 0; i < 4; i++) {
+                float x = 12 + i * 81;
+                float[] t = {x, 270, x + 73, 270, x + 73, 318, x + 65, 326, x, 326};
                 bentuk(c, KOTAK, true, t);
                 bentuk(c, warna[i], false, t);
-                teks(c, nama[i], x + 49, 288, 11, warna[i]);
-                teks(c, nilai[i], x + 49, 314, 17, Color.WHITE);
+                teks(c, nama[i], x + 36, 288, 10, warna[i]);
+                teks(c, nilai[i], x + 36, 314, 16, Color.WHITE);
             }
+
+            bentuk(c, KOTAK, true, 14, 336, 326, 336, 326, 362, 14, 362);
+            teks(c, "KUOTA TERPAKAI: ± " + Math.round(terpakai / 1e6) + " MB", 170, 354, 12, KUNING);
+            c.translate(0, 30);
 
             bentuk(c, HIJAU, false, 14, 338, 326, 338, 326, 372, 14, 372);
             teks(c, nilaiKoneksi, 170, 360, 13, HIJAU);
@@ -259,7 +294,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < 3; i++) {
                 float y = 504 + i * 30;
                 bentuk(c, KOTAK, true, 14, y, 326, y, 326, y + 26, 14, y + 26);
-                if (i < baris.length) teks(c, baris[i], 170, y + 17, 11, Color.WHITE);
+                if (i < baris.length) teks(c, baris[i], 170, y + 17, 10, Color.WHITE);
             }
 
             bentuk(c, jalan ? 0xFF55552A : KUNING, true, 54, 620, 286, 620, 286, 656, 272, 670, 54, 670);
@@ -280,9 +315,10 @@ public class MainActivity extends Activity {
         public boolean onTouchEvent(MotionEvent e) {
             float x = (e.getX() - geserX) / skala, y = (e.getY() - geserY) / skala;
             if (e.getAction() == MotionEvent.ACTION_UP && !jalan
-                    && x > 54 && x < 286 && y > 638 && y < 688) {
+                    && x > 54 && x < 286 && y > 690 && y < 740) {
                 jalan = true;
-                ping = down = up = "--";
+                ping = jitter = down = up = "--";
+                terpakai = 0;
                 nilaiKoneksi = "MENGUJI...";
                 grafikDown.clear();
                 grafikUp.clear();
