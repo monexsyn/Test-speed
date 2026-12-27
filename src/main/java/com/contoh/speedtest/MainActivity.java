@@ -10,13 +10,16 @@ import android.view.View;
 import android.widget.FrameLayout;
 import java.io.*;
 import java.net.*;
-import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class MainActivity extends Activity {
     private static final String SERVER = "https://speed.cloudflare.com/";
     private static final long DURASI = 10000;
-    private static final int HITAM = 0xFF0A0A12, KUNING = 0xFFFCEE0A, CYAN = 0xFF00F0FF, PINK = 0xFFFF2A6D;
+    private static final int HITAM = 0xFF0A0A12, KOTAK = 0xFF14141F, KUNING = 0xFFFCEE0A,
+            CYAN = 0xFF00F0FF, PINK = 0xFFFF2A6D, HIJAU = 0xFF39FF88;
     private Layar layar;
 
     @Override
@@ -28,12 +31,24 @@ public class MainActivity extends Activity {
         f.setBackgroundColor(HITAM);
         f.setFitsSystemWindows(true);
         layar = new Layar(this);
+        layar.riwayat = getPreferences(MODE_PRIVATE).getString("riwayat", "");
         f.addView(layar);
         setContentView(f);
     }
 
     private void tes() {
         try {
+            atur("MENCARI SERVER");
+            String kode = "?";
+            HttpURLConnection t = buka("cdn-cgi/trace");
+            cekKode(t);
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(t.getInputStream()))) {
+                String baris;
+                while ((baris = r.readLine()) != null)
+                    if (baris.startsWith("colo=")) kode = baris.substring(5);
+            }
+            layar.server = "CLOUDFLARE • " + kota(kode);
+
             atur("PING");
             long terbaik = Long.MAX_VALUE;
             for (int i = 0; i < 5; i++) {
@@ -43,15 +58,38 @@ public class MainActivity extends Activity {
             }
             layar.ping = String.valueOf(terbaik);
             atur("DOWNLOAD");
-            layar.down = format(ukur(false));
+            double d = ukur(false);
+            layar.down = format(d);
             atur("UPLOAD");
             layar.up = format(ukur(true));
             layar.status = "SELESAI";
+            layar.nilaiKoneksi = d >= 25 ? "✓ LANCAR UNTUK VIDEO 4K"
+                    : d >= 5 ? "✓ LANCAR UNTUK VIDEO HD"
+                    : d >= 2 ? "CUKUP UNTUK BROWSING" : "KONEKSI LAMBAT";
+
+            String jam = new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new Date());
+            String semua = jam + "  ↓" + layar.down + "  ↑" + layar.up + "  " + layar.ping + "ms\n"
+                    + layar.riwayat;
+            String[] baris = semua.split("\n");
+            layar.riwayat = String.join("\n", Arrays.copyOf(baris, Math.min(3, baris.length)));
+            getPreferences(MODE_PRIVATE).edit().putString("riwayat", layar.riwayat).apply();
         } catch (Exception e) {
             atur("GAGAL, CEK KONEKSI");
         }
         layar.jalan = false;
         layar.postInvalidate();
+    }
+
+    private static String kota(String k) {
+        switch (k) {
+            case "CGK": return "JAKARTA";
+            case "SUB": return "SURABAYA";
+            case "DPS": return "DENPASAR";
+            case "JOG": return "YOGYAKARTA";
+            case "SIN": return "SINGAPURA";
+            case "KUL": return "KUALA LUMPUR";
+            default: return k;
+        }
     }
 
     private void atur(String status) {
@@ -96,6 +134,7 @@ public class MainActivity extends Activity {
         while (SystemClock.elapsedRealtime() < batas) {
             Thread.sleep(200);
             layar.target = mbps(total.get(), mulai);
+            (upload ? layar.grafikUp : layar.grafikDown).add((float) layar.target);
             layar.postInvalidate();
         }
         for (Thread t : pekerja) t.join();
@@ -135,7 +174,10 @@ public class MainActivity extends Activity {
     class Layar extends View {
         volatile double target;
         volatile String status = "SIAP", ping = "--", down = "--", up = "--";
+        volatile String server = "CLOUDFLARE", nilaiKoneksi = "BELUM DITES", riwayat = "";
         volatile boolean jalan;
+        final List<Float> grafikDown = new CopyOnWriteArrayList<>();
+        final List<Float> grafikUp = new CopyOnWriteArrayList<>();
         private double tampil;
         private float skala = 1, geserX, geserY;
         private final double[] ANGKA = {0, 5, 10, 25, 50, 100, 250, 500, 1000};
@@ -145,19 +187,17 @@ public class MainActivity extends Activity {
 
         @Override
         protected void onDraw(Canvas c) {
-            skala = Math.min(getWidth() / 340f, getHeight() / 600f);
+            skala = Math.min(getWidth() / 340f, getHeight() / 700f);
             geserX = (getWidth() - 340 * skala) / 2;
-            geserY = (getHeight() - 600 * skala) / 2;
+            geserY = (getHeight() - 700 * skala) / 2;
             c.translate(geserX, geserY);
             c.scale(skala, skala);
             tampil += (target - tampil) * 0.12;
 
-            for (int y = 90; y <= 390; y += 40) garis(c, 0, y, 340, y, 0x1800F0FF, 1);
-            for (int x = 20; x <= 320; x += 50) garis(c, x, 80, x, 390, 0x1800F0FF, 1);
-
-            bentuk(c, KUNING, true, 20, 22, 320, 22, 320, 56, 306, 70, 20, 70);
-            teks(c, "HYPERPING", 170, 55, 28, HITAM);
-            teks(c, "> " + status + "_", 170, 100, 13, CYAN);
+            bentuk(c, KUNING, true, 20, 12, 320, 12, 320, 42, 308, 54, 20, 54);
+            teks(c, "HYPERPING", 170, 42, 25, HITAM);
+            teks(c, "SERVER: " + server, 170, 70, 11, CYAN);
+            c.translate(0, 18);
 
             float posisi = 8;
             for (int i = 0; i < 8; i++) {
@@ -167,60 +207,85 @@ public class MainActivity extends Activity {
                 }
             }
             float sudut = 135 + posisi * 33.75f;
-
-            RectF busur = new RectF(40, 125, 300, 385);
+            RectF busur = new RectF(67, 67, 273, 273);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(10);
+            p.setStrokeWidth(9);
             p.setColor(0xFF24243A);
             c.drawArc(busur, 135, 270, false, p);
             p.setColor(PINK);
             c.drawArc(busur, 135, sudut - 135, false, p);
-
             for (int i = 0; i <= 8; i++) {
                 double a = Math.toRadians(135 + i * 33.75);
                 float cos = (float) Math.cos(a), sin = (float) Math.sin(a);
-                garis(c, 170 + cos * 114, 255 + sin * 114, 170 + cos * 124, 255 + sin * 124, CYAN, 3);
-                teks(c, String.valueOf((int) ANGKA[i]), 170 + cos * 98, 260 + sin * 98, 13, Color.WHITE);
+                garis(c, 170 + cos * 90, 170 + sin * 90, 170 + cos * 97, 170 + sin * 97, CYAN, 2);
+                teks(c, String.valueOf((int) ANGKA[i]), 170 + cos * 76, 174 + sin * 76, 11, Color.WHITE);
             }
-
             c.save();
-            c.rotate(sudut, 170, 255);
-            bentuk(c, KUNING, true, 170, 249, 254, 255, 170, 261);
+            c.rotate(sudut, 170, 170);
+            bentuk(c, KUNING, true, 170, 165, 234, 170, 170, 175);
             c.restore();
             p.setStyle(Paint.Style.FILL);
             p.setColor(KUNING);
-            c.drawCircle(170, 255, 12, p);
-            p.setColor(HITAM);
-            c.drawCircle(170, 255, 7, p);
-
-            teks(c, format(tampil), 170, 345, 40, Color.WHITE);
-            teks(c, "MBPS", 170, 368, 13, KUNING);
+            c.drawCircle(170, 170, 9, p);
+            teks(c, status, 170, 215, 11, CYAN);
+            teks(c, format(tampil), 170, 245, 30, Color.WHITE);
+            teks(c, "MBPS", 170, 261, 11, KUNING);
 
             String[] nama = {"PING ms", "↓ DOWN", "↑ UP"};
             String[] nilai = {ping, down, up};
             int[] warna = {KUNING, CYAN, PINK};
             for (int i = 0; i < 3; i++) {
                 float x = 14 + i * 107;
-                float[] t = {x, 400, x + 98, 400, x + 98, 464, x + 86, 478, x, 478};
-                bentuk(c, 0xFF14141F, true, t);
+                float[] t = {x, 270, x + 98, 270, x + 98, 318, x + 90, 326, x, 326};
+                bentuk(c, KOTAK, true, t);
                 bentuk(c, warna[i], false, t);
-                teks(c, nama[i], x + 49, 424, 11, warna[i]);
-                teks(c, nilai[i], x + 49, 456, 20, Color.WHITE);
+                teks(c, nama[i], x + 49, 288, 11, warna[i]);
+                teks(c, nilai[i], x + 49, 314, 17, Color.WHITE);
             }
 
-            bentuk(c, jalan ? 0xFF55552A : KUNING, true, 54, 515, 286, 515, 286, 557, 272, 571, 54, 571);
-            teks(c, jalan ? "MENGUKUR..." : "▶ MULAI TES", 170, 549, 18, HITAM);
+            bentuk(c, HIJAU, false, 14, 338, 326, 338, 326, 372, 14, 372);
+            teks(c, nilaiKoneksi, 170, 360, 13, HIJAU);
+
+            teks(c, "// GRAFIK LANGSUNG", 74, 394, 11, CYAN);
+            bentuk(c, KOTAK, true, 14, 402, 326, 402, 326, 474, 14, 474);
+            float puncak = 1;
+            for (float v : grafikDown) puncak = Math.max(puncak, v);
+            for (float v : grafikUp) puncak = Math.max(puncak, v);
+            grafik(c, grafikDown, 18, puncak, CYAN);
+            grafik(c, grafikUp, 172, puncak, PINK);
+
+            teks(c, "// RIWAYAT TES", 62, 496, 11, KUNING);
+            String[] baris = riwayat.split("\n");
+            for (int i = 0; i < 3; i++) {
+                float y = 504 + i * 30;
+                bentuk(c, KOTAK, true, 14, y, 326, y, 326, y + 26, 14, y + 26);
+                if (i < baris.length) teks(c, baris[i], 170, y + 17, 11, Color.WHITE);
+            }
+
+            bentuk(c, jalan ? 0xFF55552A : KUNING, true, 54, 620, 286, 620, 286, 656, 272, 670, 54, 670);
+            teks(c, jalan ? "MENGUKUR..." : "▶ MULAI TES", 170, 651, 17, HITAM);
 
             if (jalan || Math.abs(target - tampil) > 0.05) postInvalidateOnAnimation();
+        }
+
+        private void grafik(Canvas c, List<Float> data, float x, float puncak, int warna) {
+            float lebar = 150f / (DURASI / 200);
+            for (int i = 1; i < data.size() && i < DURASI / 200; i++) {
+                garis(c, x + (i - 1) * lebar, 468 - data.get(i - 1) / puncak * 58,
+                        x + i * lebar, 468 - data.get(i) / puncak * 58, warna, 2.5f);
+            }
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             float x = (e.getX() - geserX) / skala, y = (e.getY() - geserY) / skala;
             if (e.getAction() == MotionEvent.ACTION_UP && !jalan
-                    && x > 54 && x < 286 && y > 515 && y < 571) {
+                    && x > 54 && x < 286 && y > 638 && y < 688) {
                 jalan = true;
                 ping = down = up = "--";
+                nilaiKoneksi = "MENGUJI...";
+                grafikDown.clear();
+                grafikUp.clear();
                 invalidate();
                 new Thread(MainActivity.this::tes).start();
             }
@@ -240,7 +305,7 @@ public class MainActivity extends Activity {
             for (int i = 2; i < t.length; i += 2) path.lineTo(t[i], t[i + 1]);
             path.close();
             p.setStyle(penuh ? Paint.Style.FILL : Paint.Style.STROKE);
-            p.setStrokeWidth(2);
+            p.setStrokeWidth(1.5f);
             p.setColor(warna);
             c.drawPath(path, p);
         }
