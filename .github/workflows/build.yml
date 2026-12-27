@@ -12,7 +12,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - run: echo "$KUNCI" | base64 -d > kunci.p12
+        env:
+          KUNCI: ${{ secrets.KUNCI }}
       - run: gradle assembleDebug
+        env:
+          SANDI: ${{ secrets.SANDI }}
       - uses: actions/upload-artifact@v4
         with:
           name: CekInternet-APK
